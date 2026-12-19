@@ -47,6 +47,7 @@ internal class FloatingTextItem(
 
 /**
  * Pooled floating combat/score text popups (e.g. "+10", "CRIT!") emitted as RenderCommand.Text.
+ * Rejects non-finite vectors and sanitizes size/alpha values against NaN propagation.
  */
 class FloatingTextSystem(val maxItems: Int = 64) {
     private val pool = ObjectPool(
@@ -69,16 +70,19 @@ class FloatingTextSystem(val maxItems: Int = 64) {
         if (spec.text.isEmpty() || !spec.lifetimeSeconds.isFinite() || spec.lifetimeSeconds <= 0f) {
             return false
         }
+        if (!spec.position.isFiniteVec() || !spec.velocity.isFiniteVec()) {
+            return false
+        }
 
         val item = pool.acquire()
         item.id = nextId++
         item.text = spec.text
         item.position = spec.position
         item.velocity = spec.velocity
-        item.sizeWorld = spec.sizeWorld.coerceAtLeast(1f)
+        item.sizeWorld = finiteAtLeast(spec.sizeWorld, 1f, 18f)
         item.colorArgb = spec.colorArgb
-        item.alphaStart = spec.alphaStart.coerceIn(0f, 1f)
-        item.alphaEnd = spec.alphaEnd.coerceIn(0f, 1f)
+        item.alphaStart = finiteIn(spec.alphaStart, 0f, 1f, 0f)
+        item.alphaEnd = finiteIn(spec.alphaEnd, 0f, 1f, 0f)
         item.lifetime = spec.lifetimeSeconds
         item.age = 0f
         item.layer = spec.layer
@@ -107,7 +111,7 @@ class FloatingTextSystem(val maxItems: Int = 64) {
         for (item in active) {
             val t = (item.age / item.lifetime).coerceIn(0f, 1f)
             val alpha = item.alphaStart + (item.alphaEnd - item.alphaStart) * t
-            if (alpha <= 0.004f) continue
+            if (!alpha.isFinite() || alpha <= 0.004f) continue
 
             builder.add(
                 RenderCommand.Text(

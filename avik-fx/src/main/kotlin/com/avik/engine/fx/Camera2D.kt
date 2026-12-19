@@ -7,7 +7,7 @@ import kotlin.math.exp
 
 /**
  * Pure-Kotlin 2D/2.5D camera controller with frame-rate-independent follow,
- * optional world-bounds clamping, and quadratic trauma-based screen shake.
+ * optional world-bounds clamping, NaN guards, and trauma-based screen shake.
  */
 class Camera2D(
     val viewportWidth: Float,
@@ -52,21 +52,36 @@ class Camera2D(
         require(initialZoom.isFinite() && initialZoom > 0f) {
             "initialZoom must be finite and > 0, got $initialZoom"
         }
-        position = clampToBounds(initialPosition)
+        val safeInit = if (initialPosition.x.isFinite() && initialPosition.y.isFinite()) {
+            initialPosition
+        } else {
+            Vec2.ZERO
+        }
+        position = clampToBounds(safeInit)
     }
 
     fun snapTo(target: Vec2) {
+        if (!target.x.isFinite() || !target.y.isFinite()) return
         position = clampToBounds(target)
     }
 
     fun follow(target: Vec2, deltaSeconds: Float, smoothing: Float = 8f) {
         if (!deltaSeconds.isFinite() || deltaSeconds <= 0f) return
+        if (!target.x.isFinite() || !target.y.isFinite()) return
+        if (smoothing.isNaN()) return
+        if (!smoothing.isFinite()) {
+            if (smoothing == Float.POSITIVE_INFINITY) {
+                position = clampToBounds(target)
+            }
+            return
+        }
         if (smoothing <= 0f) {
             position = clampToBounds(target)
             return
         }
-        val factor = (1f - exp(-smoothing * deltaSeconds)).coerceIn(0f, 1f)
-        position = clampToBounds(position.lerp(target, factor))
+        val factor = 1f - exp(-smoothing * deltaSeconds)
+        if (!factor.isFinite()) return
+        position = clampToBounds(position.lerp(target, factor.coerceIn(0f, 1f)))
     }
 
     fun addShake(amount: Float) {
@@ -82,19 +97,22 @@ class Camera2D(
             return
         }
 
-        trauma = (trauma - shakeDecay * deltaSeconds).coerceAtLeast(0f)
+        val safeDecay = finiteAtLeast(shakeDecay, 0f, 0f)
+        trauma = (trauma - safeDecay * deltaSeconds).coerceIn(0f, 1f)
         if (trauma == 0f) {
             shakeOffset = Vec2.ZERO
             shakeAngle = 0f
             return
         }
 
+        val safeMaxOffset = finiteAtLeast(maxShakeOffset, 0f, 0f)
+        val safeMaxAngle = finiteAtLeast(maxShakeAngle, 0f, 0f)
         val intensity = trauma * trauma
         shakeOffset = Vec2(
-            x = nextSignedFloat() * maxShakeOffset * intensity,
-            y = nextSignedFloat() * maxShakeOffset * intensity
+            x = nextSignedFloat() * safeMaxOffset * intensity,
+            y = nextSignedFloat() * safeMaxOffset * intensity
         )
-        shakeAngle = nextSignedFloat() * maxShakeAngle * intensity
+        shakeAngle = nextSignedFloat() * safeMaxAngle * intensity
     }
 
     fun resetShake() {
@@ -106,7 +124,7 @@ class Camera2D(
     fun toSnapshot(): CameraSnapshot = CameraSnapshot(
         position = position + shakeOffset,
         zoom = zoom,
-        rotationDegrees = rotationDegrees + shakeAngle,
+        rotationDegrees = finiteOrDefault(rotationDegrees, 0f) + shakeAngle,
         viewportWidth = viewportWidth,
         viewportHeight = viewportHeight
     )

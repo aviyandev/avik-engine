@@ -217,4 +217,29 @@ class Physics2DTest {
         }
         assertTrue(allSupported)
     }
+
+    @Test
+    fun reassigningConfigRebuildsSpatialGridAndMidAirDynamicDoesNotGround() {
+        val physics = PhysicsSystem2D(PhysicsConfig(gravity = Vec2(0f, 500f), cellSize = 64f))
+        assertEquals(64f, physics.currentGridCellSize, tol)
+
+        physics.config = physics.config.copy(cellSize = 128f)
+        assertEquals(128f, physics.currentGridCellSize, tol)
+
+        val world = World()
+        world.addSystem(physics)
+        val top = world.spawn(
+            Transform(Vec3(0f, 0f, 0f)),
+            Collider2D(ColliderShape.BoxShape(20f, 20f)),
+            Rigidbody2D(bodyType = BodyType.DYNAMIC)
+        )
+        world.spawn(
+            Transform(Vec3(0f, 18f, 0f)),
+            Collider2D(ColliderShape.BoxShape(20f, 20f)),
+            Rigidbody2D(bodyType = BodyType.DYNAMIC)
+        )
+
+        world.step(1f / 60f)
+        assertFalse(world.get<Rigidbody2D>(top)!!.isGrounded)
+    }
 }

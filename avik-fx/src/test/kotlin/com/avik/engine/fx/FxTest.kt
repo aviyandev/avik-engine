@@ -130,4 +130,50 @@ class FxTest {
         assertTrue(texts.spawn(FloatingTextSpec(text = "CRIT", position = Vec3.ZERO)))
         assertEquals(1, texts.poolCreatedCount)
     }
+
+    @Test
+    fun sanitizesNaNAndInfinityAcrossCameraParticlesAndText() {
+        val cam = Camera2D(viewportWidth = 200f, viewportHeight = 100f, initialPosition = Vec2(50f, 50f))
+        cam.follow(Vec2(100f, 80f), deltaSeconds = 0.016f, smoothing = Float.NaN)
+        assertEquals(50f, cam.position.x, tol)
+        cam.follow(Vec2(Float.NaN, 10f), deltaSeconds = 0.016f, smoothing = 5f)
+        assertEquals(50f, cam.position.x, tol)
+        cam.follow(Vec2(120f, 70f), deltaSeconds = 0.016f, smoothing = Float.POSITIVE_INFINITY)
+        assertEquals(120f, cam.position.x, tol)
+
+        val particles = ParticleSystem2D(maxParticles = 4)
+        assertFalse(particles.spawn(ParticleSpec(position = Vec3(Float.NaN, 0f, 0f))))
+        assertTrue(
+            particles.spawn(
+                ParticleSpec(
+                    position = Vec3(1f, 2f, 0f),
+                    sizeStart = Float.NaN,
+                    alphaStart = Float.NaN,
+                    drag = Float.NaN,
+                    lifetimeSeconds = 0.5f
+                )
+            )
+        )
+        particles.update(0.1f)
+        val pBuilder = RenderSnapshotBuilder()
+        particles.emitRenderCommands(pBuilder)
+        assertTrue(pBuilder.build(1L, 0.1, 0f).commands.isEmpty())
+
+        val texts = FloatingTextSystem(maxItems = 4)
+        assertFalse(texts.spawn(FloatingTextSpec(text = "BAD", position = Vec3(0f, Float.POSITIVE_INFINITY, 0f))))
+        assertTrue(
+            texts.spawn(
+                FloatingTextSpec(
+                    text = "OK",
+                    position = Vec3.ZERO,
+                    sizeWorld = Float.NaN,
+                    alphaStart = Float.NaN,
+                    alphaEnd = Float.NaN
+                )
+            )
+        )
+        val tBuilder = RenderSnapshotBuilder()
+        texts.emitRenderCommands(tBuilder)
+        assertTrue(tBuilder.build(2L, 0.1, 0f).commands.isEmpty())
+    }
 }

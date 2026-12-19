@@ -55,4 +55,28 @@ class InputControllerTest {
         assertFalse(afterClear.isHeld("left"))
         assertEquals(Vec2.ZERO, afterClear.axis("dpad"))
     }
+
+    @Test
+    fun smoothDeadzoneRescalesGuardsNaNAndSupportsEmitReleases() {
+        val input = InputController(defaultDeadzone = 0.2f)
+
+        // Midpoint between 0.2 and 1.0 must map smoothly to 0.5.
+        input.setAxis("move", Vec2(0.6f, 0f))
+        assertEquals(0.5f, input.poll().axis("move").x, 1e-4f)
+
+        // NaN deadzone falls back to defaultDeadzone (0.2), so 0.15 becomes zero.
+        input.setAxis("move", Vec2(0.15f, 0f), deadzone = Float.NaN)
+        assertEquals(Vec2.ZERO, input.poll().axis("move"))
+
+        // Non-finite axis safely collapses to zero.
+        input.setAxis("move", Vec2(Float.NaN, 1f))
+        assertEquals(Vec2.ZERO, input.poll().axis("move"))
+
+        input.setActionHeld("charge", true)
+        input.poll() // consume initial pressed
+        input.clear(emitReleases = true)
+        val afterClear = input.poll()
+        assertFalse(afterClear.isHeld("charge"))
+        assertTrue(afterClear.justReleased("charge"))
+    }
 }

@@ -43,4 +43,23 @@ class PortsAndSnapshotTest {
         assertTrue(input.justReleased("dash"))
         assertFalse(input.isHeld("jump"))
     }
+
+    @Test
+    fun builderReturnsEmptyAndSupportsUnsortedFastPath() {
+        val builder = RenderSnapshotBuilder()
+        assertTrue(builder.build(1L, 0.0, 0f).commands.isEmpty())
+
+        val late = RenderCommand.Circle(Vec3(0f, 90f, 0f), radius = 4f, layer = 0, tieBreaker = 1L)
+        val early = RenderCommand.Circle(Vec3(0f, 10f, 0f), radius = 4f, layer = 0, tieBreaker = 2L)
+        builder.add(late)
+        builder.add(early)
+
+        val unsorted = builder.build(2L, 0.1, 0f, sort = false)
+        assertEquals(listOf(late, early), unsorted.commands)
+
+        builder.add(late)
+        builder.add(early)
+        val sorted = builder.build(3L, 0.2, 0f, sort = true)
+        assertEquals(listOf(early, late), sorted.commands)
+    }
 }

@@ -76,4 +76,21 @@ class GlesMathTest {
         assertEquals(2f, buf[1], tol)    // top edge offset +halfT
         assertEquals(-2f, buf[17], tol)  // bottom edge offset -halfT
     }
+
+    @Test
+    fun ringCursorAdvancesAndWrapsOnlyWhenFull() {
+        val cursor = VboRingCursor(capacityBytes = 1000)
+        assertFalse(cursor.reserve(400))
+        assertEquals(0, cursor.lastOffsetBytes)
+
+        assertFalse(cursor.reserve(400))
+        assertEquals(400, cursor.lastOffsetBytes)
+
+        assertTrue(cursor.reserve(400))
+        assertEquals(0, cursor.lastOffsetBytes)
+        assertEquals(400, cursor.writeOffsetBytes)
+
+        cursor.reset()
+        assertEquals(0, cursor.writeOffsetBytes)
+    }
 }

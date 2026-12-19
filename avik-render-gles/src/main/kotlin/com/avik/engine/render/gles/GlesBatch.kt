@@ -7,15 +7,54 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Indexed OpenGL ES 3.0 quad batcher (pre-allocated direct buffers, zero per-frame allocations).
- * Flushes automatically on texture change or when [maxQuads] is reached.
+ * Pure Kotlin ring-buffer byte offset tracker.
+ * Returns true from reserve() only when wrapping around (triggering a single VBO orphan).
  */
-internal class GlesQuadBatch(val maxQuads: Int = 2048) {
+internal class VboRingCursor(val capacityBytes: Int) {
+    var writeOffsetBytes: Int = 0
+        private set
+    var lastOffsetBytes: Int = 0
+        private set
+    var lastWrapped: Boolean = false
+        private set
+
+    init {
+        require(capacityBytes > 0) { "capacityBytes must be > 0, got $capacityBytes" }
+    }
+
+    fun reserve(byteCount: Int): Boolean {
+        require(byteCount in 1..capacityBytes) {
+            "byteCount ($byteCount) must be in 1..$capacityBytes"
+        }
+        val wrapped = writeOffsetBytes + byteCount > capacityBytes
+        val offset = if (wrapped) 0 else writeOffsetBytes
+        lastOffsetBytes = offset
+        lastWrapped = wrapped
+        writeOffsetBytes = offset + byteCount
+        return wrapped
+    }
+
+    fun reset() {
+        writeOffsetBytes = 0
+        lastOffsetBytes = 0
+        lastWrapped = false
+    }
+}
+
+/**
+ * Indexed OpenGL ES 3.0 quad batcher using an advancing ring-buffered VBO
+ * to avoid per-flush full-buffer orphaning during multi-texture draws.
+ */
+internal class GlesQuadBatch(
+    val maxQuads: Int = 2048,
+    ringMultiplier: Int = 3
+) {
     private val vertexData = FloatArray(maxQuads * GlesMath.FLOATS_PER_QUAD)
     private val vertexBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(vertexData.size * 4)
         .order(ByteOrder.nativeOrder())
         .asFloatBuffer()
+    private val vboCursor = VboRingCursor(capacityBytes = vertexData.size * 4 * ringMultiplier)
 
     private var program = 0
     private var uViewProjLoc = -1
@@ -26,11 +65,19 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
 
     private var currentTextureId = 0
     private var quadCount = 0
+    private var lastBoundOffsetBytes = -1
 
     var frameDrawCalls = 0
         private set
     var frameQuads = 0
         private set
+    var frameOrphans = 0
+        private set
+
+    init {
+        require(maxQuads in 1..16_383) { "maxQuads must be in 1..16383 for 16-bit indices, got $maxQuads" }
+        require(ringMultiplier >= 1) { "ringMultiplier must be >= 1, got $ringMultiplier" }
+    }
 
     fun create() {
         release()
@@ -75,7 +122,7 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glBufferData(
             GLES30.GL_ARRAY_BUFFER,
-            vertexData.size * 4,
+            vboCursor.capacityBytes,
             null,
             GLES30.GL_DYNAMIC_DRAW
         )
@@ -89,11 +136,11 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
         )
 
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, strideBytes, 0)
         GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, strideBytes, 8)
         GLES30.glEnableVertexAttribArray(2)
-        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, strideBytes, 16)
+        bindVertexAttributes(0, strideBytes)
+        lastBoundOffsetBytes = 0
+        vboCursor.reset()
 
         GLES30.glBindVertexArray(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -104,6 +151,7 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
         quadCount = 0
         frameDrawCalls = 0
         frameQuads = 0
+        frameOrphans = 0
 
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(uViewProjLoc, 1, false, viewProjMatrix, 0)
@@ -188,18 +236,43 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
     private fun flush() {
         if (quadCount == 0 || currentTextureId == 0) return
         val floatCount = quadCount * GlesMath.FLOATS_PER_QUAD
+        val byteCount = floatCount * 4
+
         vertexBuffer.position(0)
         vertexBuffer.put(vertexData, 0, floatCount)
         vertexBuffer.position(0)
 
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexData.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
-        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, floatCount * 4, vertexBuffer)
+        val wrapped = vboCursor.reserve(byteCount)
+        if (wrapped) {
+            GLES30.glBufferData(
+                GLES30.GL_ARRAY_BUFFER,
+                vboCursor.capacityBytes,
+                null,
+                GLES30.GL_DYNAMIC_DRAW
+            )
+            frameOrphans++
+        }
+
+        val baseOffset = vboCursor.lastOffsetBytes
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, baseOffset, byteCount, vertexBuffer)
+
+        if (wrapped || baseOffset != lastBoundOffsetBytes) {
+            bindVertexAttributes(baseOffset, GlesMath.FLOATS_PER_VERTEX * 4)
+            lastBoundOffsetBytes = baseOffset
+        }
+
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentTextureId)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, quadCount * 6, GLES30.GL_UNSIGNED_SHORT, 0)
 
         frameDrawCalls++
         frameQuads += quadCount
         quadCount = 0
+    }
+
+    private fun bindVertexAttributes(baseOffset: Int, strideBytes: Int) {
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, strideBytes, baseOffset)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, strideBytes, baseOffset + 8)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, strideBytes, baseOffset + 16)
     }
 
     fun release() {
@@ -216,6 +289,8 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
             GLES30.glDeleteProgram(program)
             program = 0
         }
+        vboCursor.reset()
+        lastBoundOffsetBytes = -1
         currentTextureId = 0
         quadCount = 0
     }

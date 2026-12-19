@@ -4,15 +4,16 @@ import com.avik.engine.core.math.Rect
 import kotlin.math.floor
 
 /**
- * Broad-phase spatial grid reducing O(n^2) collider checks.
+ * Deterministic broad-phase spatial grid with pooled cell buckets.
  * Oversized bodies (e.g., wide ground platforms) bypass cell expansion to stay fast.
  */
 internal class SpatialHashGrid(
-    private val cellSize: Float = 64f,
+    val cellSize: Float = 64f,
     private val maxCellsPerBody: Long = 64L
 ) {
     private val invCellSize: Float
-    private val buckets = HashMap<Long, MutableList<Int>>()
+    private val buckets = LinkedHashMap<Long, MutableList<Int>>()
+    private val listPool = ArrayDeque<MutableList<Int>>()
     private val oversized = mutableListOf<Int>()
     private val seenPairs = HashSet<Long>()
 
@@ -24,6 +25,7 @@ internal class SpatialHashGrid(
     fun clear() {
         for (list in buckets.values) {
             list.clear()
+            listPool.addLast(list)
         }
         buckets.clear()
         oversized.clear()
@@ -46,7 +48,10 @@ internal class SpatialHashGrid(
         for (cy in minCy..maxCy) {
             for (cx in minCx..maxCx) {
                 val key = packCell(cx, cy)
-                buckets.getOrPut(key) { mutableListOf() }.add(entryIndex)
+                val bucket = buckets[key] ?: (
+                    if (listPool.isNotEmpty()) listPool.removeLast() else ArrayList(4)
+                ).also { buckets[key] = it }
+                bucket.add(entryIndex)
             }
         }
     }

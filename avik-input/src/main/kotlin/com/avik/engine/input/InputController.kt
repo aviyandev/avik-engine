@@ -6,8 +6,7 @@ import com.avik.engine.core.ports.InputState
 
 /**
  * Thread-safe InputPort bridge between UI touch/key callbacks and fixed-step simulation.
- * Call poll() once per fixed simulation tick so edge events (justPressed/justReleased)
- * fire cleanly even for ultra-quick taps between frames.
+ * Applies smooth radial deadzone rescaling ([deadzone..1f] -> [0f..1f]) and guards non-finite inputs.
  */
 class InputController(
     private val defaultDeadzone: Float = 0.08f
@@ -19,8 +18,8 @@ class InputController(
     private val axes = mutableMapOf<String, Vec2>()
 
     init {
-        require(defaultDeadzone.isFinite() && defaultDeadzone in 0f..0.95f) {
-            "defaultDeadzone must be in 0..0.95, got $defaultDeadzone"
+        require(defaultDeadzone.isFinite() && defaultDeadzone in 0f..MAX_DEADZONE) {
+            "defaultDeadzone must be in 0..$MAX_DEADZONE, got $defaultDeadzone"
         }
     }
 
@@ -39,14 +38,25 @@ class InputController(
     }
 
     fun setAxis(name: String, raw: Vec2, deadzone: Float = defaultDeadzone) {
-        val len = raw.length()
-        val processed = if (!len.isFinite() || len <= deadzone) {
-            Vec2.ZERO
-        } else if (len > 1f) {
-            raw / len
+        val safeDeadzone = if (deadzone.isFinite()) {
+            deadzone.coerceIn(0f, MAX_DEADZONE)
         } else {
-            raw
+            defaultDeadzone
         }
+
+        val processed = if (!raw.x.isFinite() || !raw.y.isFinite()) {
+            Vec2.ZERO
+        } else {
+            val len = raw.length()
+            if (!len.isFinite() || len <= safeDeadzone) {
+                Vec2.ZERO
+            } else {
+                val clampedLen = len.coerceAtMost(1f)
+                val rescaled = ((clampedLen - safeDeadzone) / (1f - safeDeadzone)).coerceIn(0f, 1f)
+                raw * (rescaled / len)
+            }
+        }
+
         synchronized(lock) {
             if (processed == Vec2.ZERO) {
                 axes.remove(name)
@@ -81,14 +91,23 @@ class InputController(
     }
 
     /**
-     * Releases all held actions and axes (call on app pause/background to prevent stuck controls).
+     * Releases all held actions and axes.
+     * Pass [emitReleases] = true on pause/interrupt if gameplay needs justReleased edge events.
      */
-    fun clear() {
+    fun clear(emitReleases: Boolean = false) {
         synchronized(lock) {
+            if (emitReleases) {
+                pendingReleased.addAll(heldActions)
+            } else {
+                pendingReleased.clear()
+            }
             heldActions.clear()
             pendingPressed.clear()
-            pendingReleased.clear()
             axes.clear()
         }
+    }
+
+    companion object {
+        private const val MAX_DEADZONE = 0.95f
     }
 }

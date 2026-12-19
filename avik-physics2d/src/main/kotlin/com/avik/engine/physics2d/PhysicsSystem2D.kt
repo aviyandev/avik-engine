@@ -16,15 +16,31 @@ data class PhysicsConfig(
     val cellSize: Float = 64f,
     val positionSlop: Float = 0.01f,
     val groundedNormalThreshold: Float = 0.5f,
-    val emitStayEvents: Boolean = true
-)
+    val emitStayEvents: Boolean = true,
+    val allowDynamicGround: Boolean = false
+) {
+    init {
+        require(gravity.x.isFinite() && gravity.y.isFinite()) {
+            "gravity must be finite, got $gravity"
+        }
+        require(cellSize.isFinite() && cellSize > 0f) {
+            "cellSize must be finite and > 0, got $cellSize"
+        }
+        require(positionSlop.isFinite() && positionSlop >= 0f) {
+            "positionSlop must be finite and >= 0, got $positionSlop"
+        }
+        require(groundedNormalThreshold.isFinite() && groundedNormalThreshold in 0f..1f) {
+            "groundedNormalThreshold must be in 0..1, got $groundedNormalThreshold"
+        }
+    }
+}
 
 /**
  * Ground-plane 2D physics simulation & collision lifecycle system.
- * Leaves Transform.position.z untouched so 2.5D height/elevation composes cleanly.
+ * Reassigning [config] with a new cellSize automatically rebuilds the spatial grid.
  */
 class PhysicsSystem2D(
-    var config: PhysicsConfig = PhysicsConfig()
+    config: PhysicsConfig = PhysicsConfig()
 ) : GameSystem {
 
     private class ActiveBody(
@@ -41,7 +57,17 @@ class PhysicsSystem2D(
         val depth: Float
     )
 
-    private val grid = SpatialHashGrid(cellSize = config.cellSize)
+    var config: PhysicsConfig = config
+        set(value) {
+            if (value.cellSize != field.cellSize) {
+                grid = SpatialHashGrid(cellSize = value.cellSize)
+            }
+            field = value
+        }
+
+    private var grid = SpatialHashGrid(cellSize = config.cellSize)
+    internal val currentGridCellSize: Float get() = grid.cellSize
+
     private var previousContacts = HashMap<EntityPair, ContactRecord>()
     private var currentContacts = HashMap<EntityPair, ContactRecord>()
 
@@ -61,9 +87,7 @@ class PhysicsSystem2D(
             }
 
             grid.forEachCandidatePair(entries.size) { idxA, idxB ->
-                val first = entries[idxA]
-                val second = entries[idxB]
-                processPair(first, second)
+                processPair(entries[idxA], entries[idxB])
             }
         }
 
@@ -127,11 +151,15 @@ class PhysicsSystem2D(
         val secondStatic = second.body == null || second.body.bodyType == BodyType.STATIC
         if (firstStatic && secondStatic && !isTriggerPair) return
 
-        // Canonical order ensures normals & ENTER/STAY/EXIT keys never flip.
-        val (a, b) = if (first.id.packed <= second.id.packed) {
-            first to second
+        // Canonical order without allocating a Pair.
+        val a: ActiveBody
+        val b: ActiveBody
+        if (first.id.packed <= second.id.packed) {
+            a = first
+            b = second
         } else {
-            second to first
+            a = second
+            b = first
         }
 
         val manifold = CollisionMath.testOverlap(
@@ -150,17 +178,26 @@ class PhysicsSystem2D(
     }
 
     private fun resolveSolidContact(a: ActiveBody, b: ActiveBody, manifold: CollisionManifold) {
-        val invMassA = if (a.body?.bodyType == BodyType.DYNAMIC) 1f / a.body.mass else 0f
-        val invMassB = if (b.body?.bodyType == BodyType.DYNAMIC) 1f / b.body.mass else 0f
+        val bodyA = a.body
+        val bodyB = b.body
+        val invMassA = if (bodyA?.bodyType == BodyType.DYNAMIC) 1f / bodyA.mass else 0f
+        val invMassB = if (bodyB?.bodyType == BodyType.DYNAMIC) 1f / bodyB.mass else 0f
         val invMassSum = invMassA + invMassB
 
-        // Update grounded state for non-static bodies standing on top (+Y down).
+        // Only dynamic bodies resting on static/kinematic support become grounded by default.
         val threshold = config.groundedNormalThreshold
-        if (a.body != null && a.body.bodyType != BodyType.STATIC && manifold.normal.y > threshold) {
-            a.body.isGrounded = true
+        val bIsSupport = config.allowDynamicGround ||
+            bodyB == null ||
+            bodyB.bodyType != BodyType.DYNAMIC
+        val aIsSupport = config.allowDynamicGround ||
+            bodyA == null ||
+            bodyA.bodyType != BodyType.DYNAMIC
+
+        if (bodyA != null && bodyA.bodyType == BodyType.DYNAMIC && bIsSupport && manifold.normal.y > threshold) {
+            bodyA.isGrounded = true
         }
-        if (b.body != null && b.body.bodyType != BodyType.STATIC && manifold.normal.y < -threshold) {
-            b.body.isGrounded = true
+        if (bodyB != null && bodyB.bodyType == BodyType.DYNAMIC && aIsSupport && manifold.normal.y < -threshold) {
+            bodyB.isGrounded = true
         }
 
         if (invMassSum <= 0f) return
@@ -178,20 +215,20 @@ class PhysicsSystem2D(
             }
         }
 
-        val velA = a.body?.velocity ?: Vec2.ZERO
-        val velB = b.body?.velocity ?: Vec2.ZERO
+        val velA = bodyA?.velocity ?: Vec2.ZERO
+        val velB = bodyB?.velocity ?: Vec2.ZERO
         val velAlongNormal = (velB - velA).dot(manifold.normal)
         if (velAlongNormal >= 0f) return
 
-        val restitution = maxOf(a.body?.restitution ?: 0f, b.body?.restitution ?: 0f)
+        val restitution = maxOf(bodyA?.restitution ?: 0f, bodyB?.restitution ?: 0f)
         val impulseScalar = -(1f + restitution) * velAlongNormal / invMassSum
         val impulse = manifold.normal * impulseScalar
 
-        if (a.body != null && invMassA > 0f) {
-            a.body.velocity = a.body.velocity - impulse * invMassA
+        if (bodyA != null && invMassA > 0f) {
+            bodyA.velocity = bodyA.velocity - impulse * invMassA
         }
-        if (b.body != null && invMassB > 0f) {
-            b.body.velocity = b.body.velocity + impulse * invMassB
+        if (bodyB != null && invMassB > 0f) {
+            bodyB.velocity = bodyB.velocity + impulse * invMassB
         }
     }
 

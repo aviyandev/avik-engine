@@ -57,7 +57,7 @@ internal class Particle2D(
 
 /**
  * Pooled particle emitter supporting both 2D (x, y) and 2.5D height (z) trajectories.
- * Reuses internal Particle2D instances via ObjectPool to reduce GC churn on Android.
+ * Rejects non-finite vectors and sanitizes size/alpha/drag values against NaN propagation.
  */
 class ParticleSystem2D(
     val maxParticles: Int = 512,
@@ -81,20 +81,23 @@ class ParticleSystem2D(
     fun spawn(spec: ParticleSpec): Boolean {
         if (active.size >= maxParticles) return false
         if (!spec.lifetimeSeconds.isFinite() || spec.lifetimeSeconds <= 0f) return false
+        if (!spec.position.isFiniteVec() || !spec.velocity.isFiniteVec() || !spec.gravity.isFiniteVec()) {
+            return false
+        }
 
         val p = pool.acquire()
         p.id = nextId++
         p.position = spec.position
         p.velocity = spec.velocity
         p.gravity = spec.gravity
-        p.sizeStart = spec.sizeStart.coerceAtLeast(0f)
-        p.sizeEnd = spec.sizeEnd.coerceAtLeast(0f)
+        p.sizeStart = finiteAtLeast(spec.sizeStart, 0f, 0f)
+        p.sizeEnd = finiteAtLeast(spec.sizeEnd, 0f, 0f)
         p.colorArgb = spec.colorArgb
-        p.alphaStart = spec.alphaStart.coerceIn(0f, 1f)
-        p.alphaEnd = spec.alphaEnd.coerceIn(0f, 1f)
+        p.alphaStart = finiteIn(spec.alphaStart, 0f, 1f, 0f)
+        p.alphaEnd = finiteIn(spec.alphaEnd, 0f, 1f, 0f)
         p.lifetime = spec.lifetimeSeconds
         p.age = 0f
-        p.drag = spec.drag.coerceAtLeast(0f)
+        p.drag = finiteAtLeast(spec.drag, 0f, 0f)
         p.layer = spec.layer
         active.add(p)
         return true
@@ -114,11 +117,16 @@ class ParticleSystem2D(
         drag: Float = 1.5f,
         layer: Int = 10
     ): Int {
-        if (count <= 0) return 0
-        val loSpeed = minOf(speedMin, speedMax)
-        val hiSpeed = maxOf(speedMin, speedMax)
-        val loLife = minOf(lifetimeMin, lifetimeMax).coerceAtLeast(0.01f)
-        val hiLife = maxOf(lifetimeMin, lifetimeMax).coerceAtLeast(loLife)
+        if (count <= 0 || !origin.isFiniteVec() || !gravity.isFiniteVec()) return 0
+        val s1 = finiteAtLeast(speedMin, 0f, 0f)
+        val s2 = finiteAtLeast(speedMax, 0f, s1)
+        val loSpeed = minOf(s1, s2)
+        val hiSpeed = maxOf(s1, s2)
+
+        val l1 = finiteAtLeast(lifetimeMin, 0.01f, 0.01f)
+        val l2 = finiteAtLeast(lifetimeMax, 0.01f, l1)
+        val loLife = minOf(l1, l2)
+        val hiLife = maxOf(l1, l2)
 
         var spawned = 0
         repeat(count) {
@@ -177,7 +185,7 @@ class ParticleSystem2D(
             val t = (p.age / p.lifetime).coerceIn(0f, 1f)
             val size = p.sizeStart + (p.sizeEnd - p.sizeStart) * t
             val alpha = p.alphaStart + (p.alphaEnd - p.alphaStart) * t
-            if (size <= 0.05f || alpha <= 0.004f) continue
+            if (!size.isFinite() || !alpha.isFinite() || size <= 0.05f || alpha <= 0.004f) continue
 
             builder.add(
                 RenderCommand.Circle(
