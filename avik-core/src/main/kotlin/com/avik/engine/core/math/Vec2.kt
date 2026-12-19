@@ -13,7 +13,10 @@ data class Vec2(
     operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
     operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
     operator fun times(scalar: Float): Vec2 = Vec2(x * scalar, y * scalar)
-    operator fun unaryMinus(): Vec2 = Vec2(-x, -y)
+    operator fun unaryMinus(): Vec2 = Vec2(
+        x = if (x == 0f) 0f else -x,
+        y = if (y == 0f) 0f else -y
+    )
 
     operator fun div(scalar: Float): Vec2 {
         require(scalar != 0f) { "Cannot divide Vec2 by zero" }

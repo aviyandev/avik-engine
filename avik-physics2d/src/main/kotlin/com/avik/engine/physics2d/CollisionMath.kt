@@ -81,7 +81,10 @@ object CollisionMath {
             return CollisionManifold(Vec2.RIGHT, rSum)
         }
         val dist = sqrt(distSq)
-        return CollisionManifold(Vec2(dx / dist, dy / dist), rSum - dist)
+        return CollisionManifold(
+            Vec2(cleanZero(dx / dist), cleanZero(dy / dist)),
+            rSum - dist
+        )
     }
 
     private fun testCircleBox(
@@ -106,7 +109,10 @@ object CollisionMath {
             if (distSq >= r * r) return null
             val dist = sqrt(distSq)
             // diff points box -> circle, so negate to point circle (A) -> box (B).
-            return CollisionManifold(Vec2(-diffX / dist, -diffY / dist), r - dist)
+            return CollisionManifold(
+                Vec2(cleanZero(-diffX / dist), cleanZero(-diffY / dist)),
+                r - dist
+            )
         }
 
         // Circle center lies inside (or exactly on the edge of) the box.
@@ -124,4 +130,6 @@ object CollisionMath {
             )
         }
     }
+
+    private fun cleanZero(value: Float): Float = if (value == 0f) 0f else value
 }

@@ -14,7 +14,11 @@ data class Vec3(
     operator fun plus(other: Vec3): Vec3 = Vec3(x + other.x, y + other.y, z + other.z)
     operator fun minus(other: Vec3): Vec3 = Vec3(x - other.x, y - other.y, z - other.z)
     operator fun times(scalar: Float): Vec3 = Vec3(x * scalar, y * scalar, z * scalar)
-    operator fun unaryMinus(): Vec3 = Vec3(-x, -y, -z)
+    operator fun unaryMinus(): Vec3 = Vec3(
+        x = if (x == 0f) 0f else -x,
+        y = if (y == 0f) 0f else -y,
+        z = if (z == 0f) 0f else -z
+    )
 
     operator fun div(scalar: Float): Vec3 {
         require(scalar != 0f) { "Cannot divide Vec3 by zero" }
