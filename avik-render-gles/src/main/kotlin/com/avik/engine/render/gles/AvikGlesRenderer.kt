@@ -296,10 +296,10 @@ class AvikGlesRenderer(
                 localRight = localRight,
                 localBottom = localBottom,
                 rotationDegrees = cmd.rotationDegrees,
-                u0 = 0f,
-                v0 = 0f,
-                u1 = 1f,
-                v1 = 1f,
+                u0 = cmd.u0,
+                v0 = cmd.v0,
+                u1 = cmd.u1,
+                v1 = cmd.v1,
                 colorRgba = rgba
             )
         } else if (showPlaceholder) {

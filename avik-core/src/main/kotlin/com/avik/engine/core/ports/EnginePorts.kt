@@ -28,7 +28,11 @@ sealed interface RenderCommand {
         val tintArgb: Int = WHITE_ARGB,
         override val layer: Int = 0,
         override val sortY: Float = position.y,
-        override val tieBreaker: Long = 0L
+        override val tieBreaker: Long = 0L,
+        val u0: Float = 0f,
+        val v0: Float = 0f,
+        val u1: Float = 1f,
+        val v1: Float = 1f
     ) : RenderCommand
 
     data class Shadow(

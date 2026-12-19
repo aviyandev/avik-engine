@@ -77,7 +77,7 @@ class DataModuleTest {
         val player = decoded.entities.single()
         assertEquals(8f, player.position.z, 1e-3f)
         assertEquals(12f, player.visual!!.shadowRadius, 1e-3f)
-        assertEquals(0xFF00E5FF.toInt(), player.visual!!.colorArgb)
+        assertEquals(0xFF00E5FF.toInt(), player.visual.colorArgb)
         assertEquals(260, (player.properties["speed"] as JsonValue.JsonNum).value.toInt())
     }
 
@@ -125,5 +125,53 @@ class DataModuleTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun spriteAtlasJsonRoundTripAndValidation() {
+        val doc = SpriteAtlasDocument(
+            assetId = "hero_sheet",
+            atlasWidth = 128,
+            atlasHeight = 64,
+            halfPixelInset = 0.5f,
+            regions = listOf(
+                AtlasRegionRect("idle_0", 0, 0, 32, 32),
+                AtlasRegionRect("run_0", 32, 0, 32, 32)
+            )
+        )
+        val json = SpriteAtlasJson.toJsonString(doc)
+        val atlas = SpriteAtlasJson.fromJsonString(json)
+
+        assertEquals(2, atlas.size)
+        val idle = atlas.require("idle_0")
+        assertEquals(0.5f / 128f, idle.u0, 1e-5f)
+        assertEquals(31.5f / 128f, idle.u1, 1e-5f)
+
+        // Also supports map-style "regions" object
+        val mapJson = """
+            {
+              "schemaVersion": 1,
+              "assetId": "hero_sheet",
+              "atlasWidth": 64,
+              "atlasHeight": 64,
+              "halfPixelInset": 0,
+              "regions": {
+                "a": { "x": 0, "y": 0, "width": 32, "height": 32 }
+              }
+            }
+        """.trimIndent()
+        val mapAtlas = SpriteAtlasJson.fromJsonString(mapJson)
+        assertEquals(0.5f, mapAtlas.require("a").u1, 1e-5f)
+
+        // Out-of-bounds region fails validation
+        var rejected = false
+        try {
+            SpriteAtlasJson.fromJsonString(
+                """{"schemaVersion":1,"assetId":"s","atlasWidth":32,"atlasHeight":32,"regions":[{"name":"bad","x":16,"y":0,"width":32,"height":32}]}"""
+            )
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
     }
 }

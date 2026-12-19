@@ -137,24 +137,79 @@ private fun DrawScope.drawSpriteCommand(
             } else {
                 ColorFilter.tint(Color(cmd.tintArgb), BlendMode.Modulate)
             }
-            drawImage(
-                image = bitmap,
-                dstOffset = IntOffset.Zero,
-                dstSize = IntSize(
-                    width = cmd.width.roundToInt().coerceAtLeast(1),
-                    height = cmd.height.roundToInt().coerceAtLeast(1)
-                ),
-                alpha = cmd.alpha.coerceIn(0f, 1f),
-                colorFilter = filter
+            val safeAlpha = cmd.alpha.coerceIn(0f, 1f)
+            val dstSize = IntSize(
+                width = cmd.width.roundToInt().coerceAtLeast(1),
+                height = cmd.height.roundToInt().coerceAtLeast(1)
             )
+            if (cmd.u0 == 0f && cmd.v0 == 0f && cmd.u1 == 1f && cmd.v1 == 1f) {
+                drawImage(
+                    image = bitmap,
+                    dstOffset = IntOffset.Zero,
+                    dstSize = dstSize,
+                    alpha = safeAlpha,
+                    colorFilter = filter
+                )
+            } else {
+                val minU = minOf(cmd.u0, cmd.u1).coerceIn(0f, 1f)
+                val maxU = maxOf(cmd.u0, cmd.u1).coerceIn(0f, 1f)
+                val minV = minOf(cmd.v0, cmd.v1).coerceIn(0f, 1f)
+                val maxV = maxOf(cmd.v0, cmd.v1).coerceIn(0f, 1f)
+
+                val bw = bitmap.width
+                val bh = bitmap.height
+                val srcX = (minU * bw).roundToInt().coerceIn(0, (bw - 1).coerceAtLeast(0))
+                val srcY = (minV * bh).roundToInt().coerceIn(0, (bh - 1).coerceAtLeast(0))
+                val srcRight = (maxU * bw).roundToInt().coerceIn(srcX + 1, bw)
+                val srcBottom = (maxV * bh).roundToInt().coerceIn(srcY + 1, bh)
+
+                val srcOffset = IntOffset(srcX, srcY)
+                val srcSize = IntSize(
+                    width = (srcRight - srcX).coerceAtLeast(1),
+                    height = (srcBottom - srcY).coerceAtLeast(1)
+                )
+
+                val flipX = cmd.u0 > cmd.u1
+                val flipY = cmd.v0 > cmd.v1
+                if (flipX || flipY) {
+                    withTransform({
+                        scale(
+                            scaleX = if (flipX) -1f else 1f,
+                            scaleY = if (flipY) -1f else 1f,
+                            pivot = Offset(cmd.width * 0.5f, cmd.height * 0.5f)
+                        )
+                    }) {
+                        drawImage(
+                            image = bitmap,
+                            srcOffset = srcOffset,
+                            srcSize = srcSize,
+                            dstOffset = IntOffset.Zero,
+                            dstSize = dstSize,
+                            alpha = safeAlpha,
+                            colorFilter = filter
+                        )
+                    }
+                } else {
+                    drawImage(
+                        image = bitmap,
+                        srcOffset = srcOffset,
+                        srcSize = srcSize,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = dstSize,
+                        alpha = safeAlpha,
+                        colorFilter = filter
+                    )
+                }
+            }
         } else if (drawPlaceholder) {
+            val safeAlpha = cmd.alpha.coerceIn(0f, 1f)
             drawRect(
-                color = Color(0x66FF00FF),
+                color = Color(0x66FF00FF).let { it.copy(alpha = it.alpha * safeAlpha) },
                 topLeft = Offset.Zero,
                 size = Size(cmd.width, cmd.height)
             )
             drawRect(
-                color = Color(0xFFFF00FF),
+                color = Color(0xFFFF00FF).copy(alpha = safeAlpha),
                 topLeft = Offset.Zero,
                 size = Size(cmd.width, cmd.height),
                 style = Stroke(width = 2f)
