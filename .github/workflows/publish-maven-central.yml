@@ -27,8 +27,15 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -n "$SDK_DIR" && -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            set +o pipefail
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          else
+            echo "Android cmdline-tools not found at SDK_DIR=${SDK_DIR:-unset}; relying on runner defaults."
+          fi
 
       - name: Make gradlew executable
         run: chmod +x gradlew
