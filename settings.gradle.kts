@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "avik-engine"
 include(":avik-core")
+include(":avik-physics2d")
