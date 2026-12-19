@@ -30,17 +30,18 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
       - name: Verify release version and Maven coordinates
         run: |
           PROP_GROUP=$(grep '^avikGroupId=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
           PROP_VERSION=$(grep '^avikVersion=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
           echo "Configured avikGroupId=$PROP_GROUP avikVersion=$PROP_VERSION"
-
           if [[ "$PROP_GROUP" != io.github.* || "$PROP_GROUP" == *"<"* ]]; then
             echo "::error::Invalid avikGroupId ($PROP_GROUP) in gradle.properties."
             exit 1
           fi
-
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             TAG_VERSION="${GITHUB_REF_NAME#v}"
             if [[ "$TAG_VERSION" != "$PROP_VERSION" ]]; then
@@ -64,28 +65,26 @@ jobs:
           ./gradlew publishAllPublicationsToCentralStagingRepository --no-daemon --console=plain
 
       - name: Validate and package Central Portal bundle
-        run: |
-          cd build/central-staging
-          find . -name "maven-metadata.xml*" -delete
-
-          for mod in avik-core avik-physics2d avik-input avik-fx avik-data avik-audio avik-render-compose avik-render-gles; do
-            echo "Checking staged artifacts for $mod..."
-            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom" | grep -q .
-            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}-sources.jar" | grep -q .
-            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}-javadoc.jar" | grep -q .
-            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.md5" | grep -q .
-            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.sha1" | grep -q .
-            if [[ -n "${SIGNING_KEY:-}" && -n "${SIGNING_PASSWORD:-}" ]]; then
-              find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.asc" | grep -q .
-            fi
-          done
-
-          zip -r ../../central-bundle.zip .
-          cd ../..
-          ls -lh central-bundle.zip
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          cd build/central-staging
+          find . -name "maven-metadata.xml*" -delete
+          for mod in avik-core avik-physics2d avik-input avik-fx avik-data avik-audio avik-render-compose avik-render-gles; do
+            echo "Checking staged artifacts for $mod..."
+            [[ -n "$(find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom")" ]]
+            [[ -n "$(find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}-sources.jar")" ]]
+            [[ -n "$(find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}-javadoc.jar")" ]]
+            [[ -n "$(find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.md5")" ]]
+            [[ -n "$(find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.sha1")" ]]
+            if [[ -n "${SIGNING_KEY:-}" && -n "${SIGNING_PASSWORD:-}" ]]; then
+              [[ -n "$(find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.asc")" ]]
+            fi
+          done
+          zip -r ../../central-bundle.zip .
+          cd ../..
+          ls -lh central-bundle.zip
 
       - name: Upload bundle artifact
         uses: actions/upload-artifact@v4
@@ -104,14 +103,12 @@ jobs:
             echo "::error::MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD secrets are required for upload."
             exit 1
           fi
-
           AUTH_TOKEN=$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 -w 0)
           # Change publishingType=USER_MANAGED to AUTOMATIC after verifying the first release in Central Portal.
           HTTP_CODE=$(curl -sS -o central-response.txt -w "%{http_code}" \
             -X POST "https://central.sonatype.com/api/v1/publisher/upload?name=avik-engine-${RELEASE_VERSION}&publishingType=USER_MANAGED" \
             -H "Authorization: Bearer ${AUTH_TOKEN}" \
             -F "bundle=@central-bundle.zip")
-
           echo "Central Portal HTTP status: $HTTP_CODE"
           cat central-response.txt
           echo ""
