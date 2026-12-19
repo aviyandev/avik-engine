@@ -8,7 +8,10 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.SoundPool
+import android.util.Log
 import com.avik.engine.core.ports.AudioPort
+import java.io.File
+import kotlin.math.abs
 
 /**
  * Android AudioPort combining procedural PCM synthesis, SoundPool SFX,
@@ -39,6 +42,8 @@ class AndroidAudioEngine(
     private val loadedPoolIds = mutableSetOf<Int>()
     private val synthBuffers = mutableMapOf<String, ShortArray>()
     private val musicResIds = mutableMapOf<String, Int>()
+    private val warnedUnknownSfxIds = mutableSetOf<String>()
+    private var debugPlayLogCount = 0
 
     private class ActiveTrack(
         val track: AudioTrack,
@@ -101,11 +106,15 @@ class AndroidAudioEngine(
         .build()
 
     init {
+        logAudioEnvironment()
         soundPool.setOnLoadCompleteListener { _, sampleId, status ->
             if (status == 0) {
                 synchronized(lock) {
                     loadedPoolIds.add(sampleId)
                 }
+                Log.d(TAG, "SoundPool loaded sampleId=$sampleId status=0")
+            } else {
+                Log.w(TAG, "SoundPool load failed sampleId=$sampleId status=$status")
             }
         }
         if (loadDefaultPresets) {
@@ -117,8 +126,35 @@ class AndroidAudioEngine(
 
     fun registerSynthSfx(soundId: String, patch: SynthPatch) {
         val samples = SynthGenerator.generatePcm16(patch, sampleRate)
+        var peak = 0
+        for (s in samples) {
+            val a = abs(s.toInt())
+            if (a > peak) peak = a
+        }
+        Log.d(TAG, "registerSynthSfx id=$soundId samples=${samples.size} rate=$sampleRate peak=$peak")
+
         synchronized(lock) {
             synthBuffers[soundId] = samples
+        }
+
+        // Cache tiny WAV on disk and load into SoundPool so OEM HALs don't drop short static AudioTracks.
+        try {
+            val wavBytes = SynthGenerator.encodeWav16Mono(samples, sampleRate)
+            val safeName = soundId.replace(SAFE_FILENAME_REGEX, "_")
+            val wavFile = File(appContext.cacheDir, "avik_sfx_${safeName}_$sampleRate.wav")
+            if (!wavFile.exists() || wavFile.length() != wavBytes.size.toLong()) {
+                wavFile.writeBytes(wavBytes)
+            }
+            val sampleId = soundPool.load(wavFile.absolutePath, 1)
+            if (sampleId > 0) {
+                synchronized(lock) {
+                    soundPoolIds[soundId] = sampleId
+                }
+            } else {
+                Log.w(TAG, "soundPool.load returned invalid sampleId=$sampleId for '$soundId'")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "WAV cache SoundPool load failed for '$soundId', falling back to AudioTrack: ${t.message}", t)
         }
     }
 
@@ -137,21 +173,57 @@ class AndroidAudioEngine(
 
     override fun playSfx(soundId: String, volume: Float, pitch: Float) {
         val safeVol = volume.coerceIn(0f, 1f)
+        // SoundPool.play supports rate in [0.5f..2.0f].
         val safePitch = pitch.coerceIn(0.5f, 2f)
 
-        val pcmToPlay: ShortArray = synchronized(lock) {
-            if (released || muted || pausedByLifecycle || safeVol <= 0f) return
-
-            val poolId = soundPoolIds[soundId]
-            if (poolId != null && poolId in loadedPoolIds) {
-                soundPool.play(poolId, safeVol, safeVol, 1, 0, safePitch)
+        var poolSampleId: Int? = null
+        var logDetail = false
+        val pcmToPlay: ShortArray? = synchronized(lock) {
+            if (released || muted || pausedByLifecycle || safeVol <= 0f) {
+                if (debugPlayLogCount < MAX_DEBUG_PLAY_LOGS) {
+                    debugPlayLogCount++
+                    Log.d(
+                        TAG,
+                        "playSfx skipped id=$soundId released=$released muted=$muted paused=$pausedByLifecycle vol=$safeVol"
+                    )
+                }
                 return
             }
-            synthBuffers[soundId] ?: return
+            if (debugPlayLogCount < MAX_DEBUG_PLAY_LOGS) {
+                debugPlayLogCount++
+                logDetail = true
+            }
+
+            val id = soundPoolIds[soundId]
+            if (id != null && id in loadedPoolIds) {
+                poolSampleId = id
+                null
+            } else {
+                val fallback = synthBuffers[soundId]
+                if (fallback == null) {
+                    if (warnedUnknownSfxIds.add(soundId)) {
+                        Log.w(TAG, "playSfx: unknown soundId='$soundId'")
+                    }
+                    return
+                }
+                fallback
+            }
         }
 
-        // Build and write AudioTrack outside lock to avoid stalling callers.
-        val prepared = buildAndWriteTrack(pcmToPlay, safeVol, safePitch) ?: return
+        poolSampleId?.let { sampleId ->
+            val streamId = soundPool.play(sampleId, safeVol, safeVol, 1, 0, safePitch)
+            if (streamId == 0) {
+                Log.w(TAG, "SoundPool.play returned streamId=0 for id=$soundId sampleId=$sampleId vol=$safeVol pitch=$safePitch")
+            } else if (logDetail) {
+                Log.d(TAG, "playSfx id=$soundId backend=SoundPool streamId=$streamId vol=$safeVol pitch=$safePitch")
+            }
+            return
+        }
+
+        val pcm = pcmToPlay ?: return
+
+        // AudioTrack fallback while SoundPool sample is still loading (or if load failed).
+        val prepared = buildAndWriteTrack(pcm, safeVol, safePitch) ?: return
         val evicted = mutableListOf<AudioTrack>()
         var shouldStart = false
 
@@ -167,7 +239,20 @@ class AndroidAudioEngine(
         }
 
         if (shouldStart) {
-            runQuietly { prepared.track.play() }
+            try {
+                prepared.track.play()
+                if (logDetail) {
+                    Log.d(
+                        TAG,
+                        "playSfx id=$soundId backend=AudioTrackFallback state=${prepared.track.state} " +
+                            "playState=${prepared.track.playState} head=${prepared.track.playbackHeadPosition} " +
+                            "vol=$safeVol pitch=$safePitch"
+                    )
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "AudioTrack.play() failed for '$soundId': ${t.message}", t)
+                evicted.add(prepared.track)
+            }
         } else {
             evicted.add(prepared.track)
         }
@@ -338,6 +423,18 @@ class AndroidAudioEngine(
     )
 
     private fun buildAndWriteTrack(pcm: ShortArray, volume: Float, pitch: Float): ActiveTrack? {
+        val minBufBytes = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        val requiredSamples = if (minBufBytes > 0) {
+            maxOf(pcm.size, (minBufBytes + 1) / 2)
+        } else {
+            pcm.size
+        }
+        val targetPcm = if (requiredSamples > pcm.size) pcm.copyOf(requiredSamples) else pcm
+
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(sampleRate)
@@ -349,26 +446,50 @@ class AndroidAudioEngine(
                 .setAudioAttributes(gameAttributes)
                 .setAudioFormat(format)
                 .setTransferMode(AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(pcm.size * 2)
+                .setBufferSizeInBytes(targetPcm.size * 2)
                 .build()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioTrack.Builder.build() failed (samples=${targetPcm.size}, rate=$sampleRate): ${t.message}", t)
             return null
         }
 
         if (track.state != AudioTrack.STATE_INITIALIZED) {
+            Log.w(TAG, "AudioTrack not initialized: state=${track.state}, bufferBytes=${targetPcm.size * 2}")
             track.release()
             return null
         }
 
-        val written = track.write(pcm, 0, pcm.size)
+        val written = track.write(targetPcm, 0, targetPcm.size)
         if (written <= 0) {
+            Log.w(TAG, "AudioTrack.write() failed: code=$written, expected=${targetPcm.size}")
             track.release()
             return null
+        }
+        if (written < targetPcm.size) {
+            Log.w(TAG, "AudioTrack.write() partial write: written=$written/${targetPcm.size}")
         }
 
         val targetRate = (sampleRate * pitch).toInt().coerceIn(8_000, 96_000)
-        track.setPlaybackRate(targetRate)
-        track.setVolume(volume)
+        val rateStatus = try {
+            track.setPlaybackRate(targetRate)
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioTrack.setPlaybackRate($targetRate) threw: ${t.message}", t)
+            AudioTrack.ERROR_INVALID_OPERATION
+        }
+        if (rateStatus != AudioTrack.SUCCESS) {
+            Log.w(TAG, "AudioTrack.setPlaybackRate($targetRate) returned status=$rateStatus")
+        }
+
+        val volStatus = try {
+            track.setVolume(volume)
+        } catch (t: Throwable) {
+            Log.w(TAG, "AudioTrack.setVolume($volume) threw: ${t.message}", t)
+            AudioTrack.ERROR_INVALID_OPERATION
+        }
+        if (volStatus != AudioTrack.SUCCESS) {
+            Log.w(TAG, "AudioTrack.setVolume($volume) returned status=$volStatus")
+        }
+
         val durationNanos = (pcm.size.toDouble() / targetRate.toDouble() * 1_000_000_000.0).toLong()
         return ActiveTrack(track, pcm.size, System.nanoTime() + durationNanos + 40_000_000L)
     }
@@ -438,8 +559,29 @@ class AndroidAudioEngine(
     }
 
     private fun releaseTrackSafely(track: AudioTrack) {
-        runQuietly { track.stop() }
+        runQuietly {
+            if (track.playState != AudioTrack.PLAYSTATE_STOPPED) {
+                track.stop()
+            }
+        }
         runQuietly { track.release() }
+    }
+
+    private fun logAudioEnvironment() {
+        try {
+            val vol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val ringer = audioManager.ringerMode
+            val musicActive = audioManager.isMusicActive
+            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .joinToString(",") { "${it.type}" }
+            Log.d(
+                TAG,
+                "AudioInit streamMusic=$vol/$maxVol ringerMode=$ringer isMusicActive=$musicActive outputDeviceTypes=[$devices]"
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "logAudioEnvironment failed: ${t.message}")
+        }
     }
 
     private inline fun runQuietly(block: () -> Unit) {
@@ -451,6 +593,9 @@ class AndroidAudioEngine(
     }
 
     companion object {
+        private const val TAG = "AvikAudio"
         private const val DUCK_FACTOR = 0.25f
+        private const val MAX_DEBUG_PLAY_LOGS = 12
+        private val SAFE_FILENAME_REGEX = Regex("[^a-zA-Z0-9_-]")
     }
 }

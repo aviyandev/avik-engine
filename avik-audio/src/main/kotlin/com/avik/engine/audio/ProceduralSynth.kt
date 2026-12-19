@@ -29,7 +29,70 @@ data class SynthPatch(
  * Generates deterministic 16-bit mono PCM samples for zero-asset arcade sound effects.
  */
 object SynthGenerator {
-    const val DEFAULT_SAMPLE_RATE = 22_050
+    const val DEFAULT_SAMPLE_RATE = 44_100
+
+    fun encodeWav16Mono(
+        pcm: ShortArray,
+        sampleRate: Int = DEFAULT_SAMPLE_RATE
+    ): ByteArray {
+        require(sampleRate > 0) { "sampleRate must be > 0, got $sampleRate" }
+        val dataSize = pcm.size * 2
+        val totalSize = 44 + dataSize
+        val byteRate = sampleRate * 2
+        val out = ByteArray(totalSize)
+
+        // RIFF header
+        out[0] = 'R'.code.toByte()
+        out[1] = 'I'.code.toByte()
+        out[2] = 'F'.code.toByte()
+        out[3] = 'F'.code.toByte()
+        writeIntLE(out, 4, 36 + dataSize)
+        out[8] = 'W'.code.toByte()
+        out[9] = 'A'.code.toByte()
+        out[10] = 'V'.code.toByte()
+        out[11] = 'E'.code.toByte()
+
+        // fmt subchunk
+        out[12] = 'f'.code.toByte()
+        out[13] = 'm'.code.toByte()
+        out[14] = 't'.code.toByte()
+        out[15] = ' '.code.toByte()
+        writeIntLE(out, 16, 16) // PCM subchunk size
+        writeShortLE(out, 20, 1) // AudioFormat = 1 (PCM)
+        writeShortLE(out, 22, 1) // NumChannels = 1 (Mono)
+        writeIntLE(out, 24, sampleRate)
+        writeIntLE(out, 28, byteRate)
+        writeShortLE(out, 32, 2) // BlockAlign
+        writeShortLE(out, 34, 16) // BitsPerSample
+
+        // data subchunk
+        out[36] = 'd'.code.toByte()
+        out[37] = 'a'.code.toByte()
+        out[38] = 't'.code.toByte()
+        out[39] = 'a'.code.toByte()
+        writeIntLE(out, 40, dataSize)
+
+        var offset = 44
+        for (sample in pcm) {
+            val v = sample.toInt()
+            out[offset] = (v and 0xFF).toByte()
+            out[offset + 1] = ((v ushr 8) and 0xFF).toByte()
+            offset += 2
+        }
+        return out
+    }
+
+    private fun writeIntLE(dst: ByteArray, offset: Int, value: Int) {
+        dst[offset] = (value and 0xFF).toByte()
+        dst[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        dst[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        dst[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    private fun writeShortLE(dst: ByteArray, offset: Int, value: Int) {
+        dst[offset] = (value and 0xFF).toByte()
+        dst[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
 
     fun generatePcm16(
         patch: SynthPatch,
@@ -91,7 +154,7 @@ object DefaultSfxPresets {
             startFreqHz = 880f,
             endFreqHz = 1560f,
             durationSeconds = 0.14f,
-            volume = 0.28f,
+            volume = 0.62f,
             attackSeconds = 0.004f,
             decayPower = 2.8f
         ),
@@ -100,7 +163,7 @@ object DefaultSfxPresets {
             startFreqHz = 220f,
             endFreqHz = 560f,
             durationSeconds = 0.15f,
-            volume = 0.45f,
+            volume = 0.68f,
             attackSeconds = 0.004f,
             decayPower = 1.9f
         ),
@@ -109,7 +172,7 @@ object DefaultSfxPresets {
             startFreqHz = 210f,
             endFreqHz = 70f,
             durationSeconds = 0.12f,
-            volume = 0.40f,
+            volume = 0.68f,
             attackSeconds = 0.002f,
             decayPower = 3.2f
         ),
@@ -118,7 +181,7 @@ object DefaultSfxPresets {
             startFreqHz = 160f,
             endFreqHz = 40f,
             durationSeconds = 0.35f,
-            volume = 0.55f,
+            volume = 0.85f,
             attackSeconds = 0.003f,
             decayPower = 3.5f
         ),
@@ -127,7 +190,7 @@ object DefaultSfxPresets {
             startFreqHz = 1040f,
             endFreqHz = 260f,
             durationSeconds = 0.11f,
-            volume = 0.22f,
+            volume = 0.55f,
             attackSeconds = 0.002f,
             decayPower = 2.6f
         ),
@@ -136,7 +199,7 @@ object DefaultSfxPresets {
             startFreqHz = 680f,
             endFreqHz = 420f,
             durationSeconds = 0.05f,
-            volume = 0.32f,
+            volume = 0.62f,
             attackSeconds = 0.002f,
             decayPower = 4.0f
         ),
@@ -145,7 +208,7 @@ object DefaultSfxPresets {
             startFreqHz = 420f,
             endFreqHz = 1120f,
             durationSeconds = 0.28f,
-            volume = 0.42f,
+            volume = 0.72f,
             attackSeconds = 0.005f,
             decayPower = 1.4f,
             vibratoHz = 16f,

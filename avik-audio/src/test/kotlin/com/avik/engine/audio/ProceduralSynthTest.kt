@@ -25,4 +25,23 @@ class ProceduralSynthTest {
             assertTrue("Preset '$name' was silent", pcm.any { it != 0.toShort() })
         }
     }
+
+    @Test
+    fun encodeWav16MonoWritesValidRiffHeaderAndPayload() {
+        val pcm = SynthGenerator.generatePcm16(DefaultSfxPresets.ALL.getValue("laser"), sampleRate = 44_100)
+        val wav = SynthGenerator.encodeWav16Mono(pcm, sampleRate = 44_100)
+
+        assertEquals(44 + pcm.size * 2, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+        assertEquals("fmt ", String(wav, 12, 4, Charsets.US_ASCII))
+        assertEquals("data", String(wav, 36, 4, Charsets.US_ASCII))
+
+        val encodedSampleRate = (wav[24].toInt() and 0xFF) or
+            ((wav[25].toInt() and 0xFF) shl 8) or
+            ((wav[26].toInt() and 0xFF) shl 16) or
+            ((wav[27].toInt() and 0xFF) shl 24)
+        assertEquals(44_100, encodedSampleRate)
+        assertTrue(wav.copyOfRange(44, wav.size).any { it != 0.toByte() })
+    }
 }
