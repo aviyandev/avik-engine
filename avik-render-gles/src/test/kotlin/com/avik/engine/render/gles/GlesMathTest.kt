@@ -3,6 +3,7 @@ package com.avik.engine.render.gles
 import com.avik.engine.core.math.Vec2
 import com.avik.engine.core.ports.CameraSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
