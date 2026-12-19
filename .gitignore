@@ -1,7 +1,15 @@
 .gradle/
+.kotlin/
 build/
 **/build/
 .idea/
 *.iml
 local.properties
 *.log
+*.apk
+*.aab
+*.jks
+*.keystore
+*.asc
+*.gpg
+central-bundle.zip

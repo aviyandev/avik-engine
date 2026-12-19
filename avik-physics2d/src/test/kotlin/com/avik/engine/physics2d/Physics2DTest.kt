@@ -242,4 +242,27 @@ class Physics2DTest {
         world.step(1f / 60f)
         assertFalse(world.get<Rigidbody2D>(top)!!.isGrounded)
     }
+
+    @Test
+    fun exponentialDampingIsFrameRateIndependentAndNonFiniteImpulsesIgnored() {
+        val world30 = World()
+        world30.addSystem(PhysicsSystem2D(PhysicsConfig(gravity = Vec2.ZERO)))
+        val body30 = Rigidbody2D(bodyType = BodyType.DYNAMIC, velocity = Vec2(100f, 0f), linearDamping = 3f)
+        world30.spawn(Transform(Vec3.ZERO), body30)
+        world30.step(1f / 30f)
+
+        val world60 = World()
+        world60.addSystem(PhysicsSystem2D(PhysicsConfig(gravity = Vec2.ZERO)))
+        val body60 = Rigidbody2D(bodyType = BodyType.DYNAMIC, velocity = Vec2(100f, 0f), linearDamping = 3f)
+        world60.spawn(Transform(Vec3.ZERO), body60)
+        world60.step(1f / 60f)
+        world60.step(1f / 60f)
+
+        assertEquals(body30.velocity.x, body60.velocity.x, 1e-3f)
+
+        val prevVel = body60.velocity
+        body60.applyImpulse(Vec2(Float.NaN, 10f))
+        body60.applyImpulse(Vec2(10f, Float.POSITIVE_INFINITY))
+        assertEquals(prevVel, body60.velocity)
+    }
 }

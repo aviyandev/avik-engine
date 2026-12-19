@@ -176,4 +176,22 @@ class FxTest {
         texts.emitRenderCommands(tBuilder)
         assertTrue(tBuilder.build(2L, 0.1, 0f).commands.isEmpty())
     }
+
+    @Test
+    fun cameraZoomOutImmediatelyReclampsPositionToBounds() {
+        val cam = Camera2D(
+            viewportWidth = 200f,
+            viewportHeight = 100f,
+            initialPosition = Vec2(350f, 50f),
+            initialZoom = 2f,
+            bounds = Rect(0f, 0f, 400f, 200f)
+        )
+        // At zoom=2f, visible half-width is 50f -> max X = 350f
+        assertEquals(350f, cam.position.x, tol)
+
+        // Zooming out to 1f widens half-width to 100f -> max X clamps to 300f immediately
+        cam.zoom = 1f
+        assertEquals(300f, cam.position.x, tol)
+        assertEquals(50f, cam.position.y, tol)
+    }
 }

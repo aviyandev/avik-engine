@@ -1,0 +1,121 @@
+name: Publish to Maven Central
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      upload_to_central:
+        description: "Upload signed bundle to Sonatype Central Portal"
+        required: true
+        type: boolean
+        default: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Verify release version and Maven coordinates
+        run: |
+          PROP_GROUP=$(grep '^avikGroupId=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
+          PROP_VERSION=$(grep '^avikVersion=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
+          echo "Configured avikGroupId=$PROP_GROUP avikVersion=$PROP_VERSION"
+
+          if [[ "$PROP_GROUP" != io.github.* || "$PROP_GROUP" == *"<"* ]]; then
+            echo "::error::Invalid avikGroupId ($PROP_GROUP) in gradle.properties."
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG_VERSION" != "$PROP_VERSION" ]]; then
+              echo "::error::Tag version ($TAG_VERSION) does not match gradle.properties avikVersion ($PROP_VERSION)."
+              exit 1
+            fi
+            echo "RELEASE_VERSION=$TAG_VERSION" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_VERSION=$PROP_VERSION" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew test --no-daemon --console=plain
+
+      - name: Publish all modules to central-staging
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          rm -rf build/central-staging
+          ./gradlew publishAllPublicationsToCentralStagingRepository --no-daemon --console=plain
+
+      - name: Validate and package Central Portal bundle
+        run: |
+          cd build/central-staging
+          find . -name "maven-metadata.xml*" -delete
+
+          for mod in avik-core avik-physics2d avik-input avik-fx avik-data avik-audio avik-render-compose avik-render-gles; do
+            echo "Checking staged artifacts for $mod..."
+            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom" | grep -q .
+            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}-sources.jar" | grep -q .
+            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}-javadoc.jar" | grep -q .
+            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.md5" | grep -q .
+            find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.sha1" | grep -q .
+            if [[ -n "${SIGNING_KEY:-}" && -n "${SIGNING_PASSWORD:-}" ]]; then
+              find . -path "*/${mod}/${RELEASE_VERSION}/${mod}-${RELEASE_VERSION}.pom.asc" | grep -q .
+            fi
+          done
+
+          zip -r ../../central-bundle.zip .
+          cd ../..
+          ls -lh central-bundle.zip
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: central-bundle-${{ env.RELEASE_VERSION }}
+          path: central-bundle.zip
+          retention-days: 14
+
+      - name: Upload bundle to Sonatype Central Portal
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.upload_to_central == true
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          if [[ -z "${MAVEN_CENTRAL_USERNAME:-}" || -z "${MAVEN_CENTRAL_PASSWORD:-}" ]]; then
+            echo "::error::MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD secrets are required for upload."
+            exit 1
+          fi
+
+          AUTH_TOKEN=$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 -w 0)
+          # Change publishingType=USER_MANAGED to AUTOMATIC after verifying the first release in Central Portal.
+          HTTP_CODE=$(curl -sS -o central-response.txt -w "%{http_code}" \
+            -X POST "https://central.sonatype.com/api/v1/publisher/upload?name=avik-engine-${RELEASE_VERSION}&publishingType=USER_MANAGED" \
+            -H "Authorization: Bearer ${AUTH_TOKEN}" \
+            -F "bundle=@central-bundle.zip")
+
+          echo "Central Portal HTTP status: $HTTP_CODE"
+          cat central-response.txt
+          echo ""
+          if [[ "$HTTP_CODE" != "201" ]]; then
+            echo "::error::Sonatype Central Portal upload failed with HTTP $HTTP_CODE"
+            exit 1
+          fi

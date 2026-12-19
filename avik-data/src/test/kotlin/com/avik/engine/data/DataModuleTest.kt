@@ -120,6 +120,7 @@ class DataModuleTest {
             assertNotNull(recovered)
             assertEquals(50, recovered!!.int("score"))
             assertEquals(10, recovered.int("coins"))
+            assertFalse(tempDir.resolve("profile_1.json.tmp").exists())
             assertTrue(store.delete("profile_1"))
             assertFalse(store.exists("profile_1"))
         } finally {
