@@ -74,7 +74,7 @@ class AndroidAudioEngine(
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     if (pausedByFocus && !muted) {
                         pausedByFocus = false
-                        runCatching { mediaPlayer?.start() }
+                        runQuietly { mediaPlayer?.start() }
                     }
                 }
             }
@@ -174,7 +174,7 @@ class AndroidAudioEngine(
         synchronized(lock) {
             this.muted = muted
             val vol = if (muted) 0f else currentMusicVolume
-            runCatching { mediaPlayer?.setVolume(vol, vol) }
+            runQuietly { mediaPlayer?.setVolume(vol, vol) }
             if (muted) {
                 soundPool.autoPause()
                 releaseAllTracksLocked()
@@ -210,7 +210,7 @@ class AndroidAudioEngine(
             soundPool.autoResume()
             if (pausedByFocus && !muted) {
                 pausedByFocus = false
-                runCatching { mediaPlayer?.start() }
+                runQuietly { mediaPlayer?.start() }
             }
         }
     }
@@ -221,7 +221,7 @@ class AndroidAudioEngine(
             released = true
             releaseAllTracksLocked()
             stopMusicInternal()
-            runCatching { soundPool.release() }
+            runQuietly { soundPool.release() }
             audioManager.abandonAudioFocusRequest(focusRequest)
             synthBuffers.clear()
             soundPoolIds.clear()
@@ -296,15 +296,23 @@ class AndroidAudioEngine(
     }
 
     private fun releaseTrackSafely(track: AudioTrack) {
-        runCatching { track.stop() }
-        runCatching { track.release() }
+        runQuietly { track.stop() }
+        runQuietly { track.release() }
     }
 
     private fun stopMusicInternal() {
         mediaPlayer?.let { player ->
-            runCatching { if (player.isPlaying) player.stop() }
-            runCatching { player.release() }
+            runQuietly { if (player.isPlaying) player.stop() }
+            runQuietly { player.release() }
         }
         mediaPlayer = null
+    }
+
+    private inline fun runQuietly(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Throwable) {
+            // Best-effort audio teardown/resume call.
+        }
     }
 }
