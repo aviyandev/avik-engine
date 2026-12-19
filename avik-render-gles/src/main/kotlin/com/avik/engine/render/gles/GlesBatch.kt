@@ -192,6 +192,7 @@ internal class GlesQuadBatch(val maxQuads: Int = 2048) {
         vertexBuffer.put(vertexData, 0, floatCount)
         vertexBuffer.position(0)
 
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vertexData.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, floatCount * 4, vertexBuffer)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, currentTextureId)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, quadCount * 6, GLES30.GL_UNSIGNED_SHORT, 0)

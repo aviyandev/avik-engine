@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import com.avik.engine.core.ports.RenderCommand
 import com.avik.engine.core.ports.RenderSnapshot
 import com.avik.engine.core.ports.RendererPort
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -22,13 +23,13 @@ data class GlesFrameStats(
 
 /**
  * OpenGL ES 3.0 RendererPort consuming immutable RenderSnapshots via lock-free AtomicReference.
- * Automatically recreates shaders, shape atlas, text cache, and sprites after EGL context loss.
+ * Config properties are @Volatile so UI thread updates and GL thread reads never tear.
  */
 class AvikGlesRenderer(
     backgroundColorArgb: Int = 0xFF0D1117.toInt(),
-    var spriteProvider: (assetId: String) -> Bitmap? = { null },
-    var drawMissingSpritePlaceholder: Boolean = true,
-    var onStatsUpdate: ((GlesFrameStats) -> Unit)? = null
+    @Volatile var spriteProvider: (assetId: String) -> Bitmap? = { null },
+    @Volatile var drawMissingSpritePlaceholder: Boolean = true,
+    @Volatile var onStatsUpdate: ((GlesFrameStats) -> Unit)? = null
 ) : GLSurfaceView.Renderer, RendererPort {
 
     private val snapshotRef = AtomicReference<RenderSnapshot?>(null)
@@ -37,9 +38,16 @@ class AvikGlesRenderer(
     private val textCache = GlesTextCache(maxEntries = 64)
     private val spriteCache = GlesSpriteCache()
 
+    private val pendingInvalidations = ConcurrentLinkedQueue<String>()
+
+    @Volatile
+    private var invalidateAllSprites: Boolean = false
+
+    @Volatile
+    private var bgColorArgb: Int = backgroundColorArgb
+
     private val viewProj = FloatArray(16)
     private val rgba = FloatArray(4)
-    private val bgColor = FloatArray(4)
 
     @Volatile
     private var surfaceWidth = 1
@@ -47,18 +55,26 @@ class AvikGlesRenderer(
     @Volatile
     private var surfaceHeight = 1
 
+    private var lastAssetId: String? = null
+    private var lastTexId: Int = 0
     private var statsWindowStartNanos = 0L
+    private var statsAccumNanos = 0L
     private var statsFrameCount = 0
 
-    init {
-        setBackgroundColor(backgroundColorArgb)
+    fun setBackgroundColor(argb: Int) {
+        bgColorArgb = argb
     }
 
-    fun setBackgroundColor(argb: Int) {
-        bgColor[0] = ((argb ushr 16) and 0xFF) / 255f
-        bgColor[1] = ((argb ushr 8) and 0xFF) / 255f
-        bgColor[2] = (argb and 0xFF) / 255f
-        bgColor[3] = ((argb ushr 24) and 0xFF) / 255f
+    /**
+     * Thread-safe sprite cache invalidation (call after async bitmap finishes loading or updates).
+     * Actual GL texture deletion happens safely on the GL thread on the next frame.
+     */
+    fun invalidateSprite(assetId: String? = null) {
+        if (assetId == null) {
+            invalidateAllSprites = true
+        } else {
+            pendingInvalidations.add(assetId)
+        }
     }
 
     override fun submit(snapshot: RenderSnapshot) {
@@ -69,14 +85,18 @@ class AvikGlesRenderer(
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glEnable(GLES30.GL_BLEND)
-        // Premultiplied alpha blending eliminates dark fringes on AA edges.
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
         batch.create()
         shapes.create()
         textCache.release()
         spriteCache.release()
+        pendingInvalidations.clear()
+        invalidateAllSprites = false
+        lastAssetId = null
+        lastTexId = 0
         statsWindowStartNanos = System.nanoTime()
+        statsAccumNanos = 0L
         statsFrameCount = 0
     }
 
@@ -87,11 +107,26 @@ class AvikGlesRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        val frameStart = System.nanoTime()
-        GLES30.glClearColor(bgColor[0], bgColor[1], bgColor[2], bgColor[3])
+        drainSpriteInvalidations()
+
+        val bg = bgColorArgb
+        GLES30.glClearColor(
+            ((bg ushr 16) and 0xFF) / 255f,
+            ((bg ushr 8) and 0xFF) / 255f,
+            (bg and 0xFF) / 255f,
+            ((bg ushr 24) and 0xFF) / 255f
+        )
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         val snapshot = snapshotRef.get() ?: return
+        val provider = spriteProvider
+        val showPlaceholder = drawMissingSpritePlaceholder
+        val statsCb = onStatsUpdate
+
+        val drawStart = System.nanoTime()
+        lastAssetId = null
+        lastTexId = 0
+
         GlesMath.computeViewProjMatrix(snapshot.camera, surfaceWidth, surfaceHeight, viewProj)
 
         batch.begin(viewProj)
@@ -101,13 +136,26 @@ class AvikGlesRenderer(
                 is RenderCommand.Rect -> drawRect(cmd)
                 is RenderCommand.Circle -> drawCircle(cmd)
                 is RenderCommand.Line -> drawLine(cmd)
-                is RenderCommand.Sprite -> drawSprite(cmd)
+                is RenderCommand.Sprite -> drawSprite(cmd, provider, showPlaceholder)
                 is RenderCommand.Text -> drawText(cmd)
             }
         }
         batch.end()
 
-        reportStatsIfDue(frameStart)
+        reportStatsIfDue(drawStart, statsCb)
+    }
+
+    private fun drainSpriteInvalidations() {
+        if (invalidateAllSprites) {
+            invalidateAllSprites = false
+            pendingInvalidations.clear()
+            spriteCache.invalidate(null)
+            return
+        }
+        while (true) {
+            val id = pendingInvalidations.poll() ?: break
+            spriteCache.invalidate(id)
+        }
     }
 
     private fun drawShadow(cmd: RenderCommand.Shadow) {
@@ -217,14 +265,26 @@ class AvikGlesRenderer(
         )
     }
 
-    private fun drawSprite(cmd: RenderCommand.Sprite) {
+    private fun drawSprite(
+        cmd: RenderCommand.Sprite,
+        provider: (String) -> Bitmap?,
+        showPlaceholder: Boolean
+    ) {
         val drawY = cmd.position.y - cmd.position.z
         val localLeft = -cmd.width * cmd.pivotX * cmd.scaleX
         val localRight = cmd.width * (1f - cmd.pivotX) * cmd.scaleX
         val localTop = -cmd.height * cmd.pivotY * cmd.scaleY
         val localBottom = cmd.height * (1f - cmd.pivotY) * cmd.scaleY
 
-        val texId = spriteCache.resolve(cmd.assetId, spriteProvider)
+        val texId = if (cmd.assetId == lastAssetId) {
+            lastTexId
+        } else {
+            spriteCache.resolve(cmd.assetId, provider).also { resolved ->
+                lastAssetId = cmd.assetId
+                lastTexId = resolved
+            }
+        }
+
         if (texId != 0) {
             GlesMath.unpackPremultipliedColor(cmd.tintArgb, cmd.alpha, rgba)
             batch.drawQuad(
@@ -242,7 +302,7 @@ class AvikGlesRenderer(
                 v1 = 1f,
                 colorRgba = rgba
             )
-        } else if (drawMissingSpritePlaceholder) {
+        } else if (showPlaceholder) {
             val uv = shapes.whiteUv
             GlesMath.unpackPremultipliedColor(0x88FF00FF.toInt(), cmd.alpha, rgba)
             batch.drawQuad(
@@ -278,21 +338,26 @@ class AvikGlesRenderer(
         )
     }
 
-    private fun reportStatsIfDue(frameStartNanos: Long) {
-        val callback = onStatsUpdate ?: return
+    private fun reportStatsIfDue(
+        drawStartNanos: Long,
+        callback: ((GlesFrameStats) -> Unit)?
+    ) {
+        if (callback == null) return
         statsFrameCount++
+        statsAccumNanos += System.nanoTime() - drawStartNanos
         val elapsedNanos = System.nanoTime() - statsWindowStartNanos
         if (elapsedNanos >= 500_000_000L) {
             val fps = (statsFrameCount * 1_000_000_000.0 / elapsedNanos).toInt()
-            val frameMs = (System.nanoTime() - frameStartNanos) / 1_000_000f
+            val avgMs = (statsAccumNanos / statsFrameCount.toFloat()) / 1_000_000f
             statsWindowStartNanos = System.nanoTime()
+            statsAccumNanos = 0L
             statsFrameCount = 0
             callback(
                 GlesFrameStats(
                     fps = fps,
                     drawCalls = batch.frameDrawCalls,
                     quads = batch.frameQuads,
-                    renderTimeMs = frameMs
+                    renderTimeMs = avgMs
                 )
             )
         }
