@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
+import java.util.zip.CRC32
 
 enum class Waveform {
     SINE,
@@ -93,6 +94,23 @@ object SynthGenerator {
         dst[offset] = (value and 0xFF).toByte()
         dst[offset + 1] = ((value ushr 8) and 0xFF).toByte()
     }
+
+    private val SAFE_ID_REGEX = Regex("[^a-zA-Z0-9_-]")
+
+    fun sanitizeSoundId(soundId: String): String =
+        soundId.replace(SAFE_ID_REGEX, "_").ifBlank { "sfx" }
+
+    fun crc32Hex(bytes: ByteArray): String {
+        val crc = CRC32()
+        crc.update(bytes)
+        return crc.value.toString(16).padStart(8, '0')
+    }
+
+    fun wavCachePrefix(soundId: String): String =
+        "avik_sfx_${sanitizeSoundId(soundId)}_"
+
+    fun wavCacheFileName(soundId: String, sampleRate: Int, wavBytes: ByteArray): String =
+        "${wavCachePrefix(soundId)}${sampleRate}_${crc32Hex(wavBytes)}.wav"
 
     fun generatePcm16(
         patch: SynthPatch,

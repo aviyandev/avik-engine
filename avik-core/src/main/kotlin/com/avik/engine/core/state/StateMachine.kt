@@ -74,4 +74,23 @@ class StateMachine<S : Any>(
         }
         states[current]?.onUpdate?.invoke(deltaSeconds)
     }
+
+    /**
+     * Resets the machine without firing onExit of the previous state.
+     * If [initialState] is null, leaves the machine unstarted so [start] can be called again.
+     */
+    fun reset(initialState: S? = null, notifyEnter: Boolean = false) {
+        check(!inTransition) { "Nested reset() inside enter/exit is not supported" }
+        previousState = null
+        timeInCurrentState = 0f
+        currentState = initialState
+        if (initialState != null && notifyEnter) {
+            inTransition = true
+            try {
+                states[initialState]?.onEnter?.invoke(null)
+            } finally {
+                inTransition = false
+            }
+        }
+    }
 }

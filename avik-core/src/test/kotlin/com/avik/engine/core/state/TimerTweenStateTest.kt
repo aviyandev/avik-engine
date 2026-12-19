@@ -111,4 +111,37 @@ class TimerTweenStateTest {
             log
         )
     }
+
+    @Test
+    fun stateMachineResetClearsWithoutExitAndSupportsSilentOrNotifiedRestart() {
+        val log = mutableListOf<String>()
+        val fsm = StateMachine<Phase>()
+            .register(Phase.MENU, onEnter = { log.add("enter:MENU") }, onExit = { log.add("exit:MENU") })
+            .register(Phase.PLAYING, onEnter = { log.add("enter:PLAYING") }, onExit = { log.add("exit:PLAYING") })
+
+        fsm.start(Phase.PLAYING)
+        fsm.update(0.4f)
+        log.clear()
+
+        // reset() to null leaves unstarted without firing exit:PLAYING
+        fsm.reset()
+        assertEquals(null, fsm.currentState)
+        assertEquals(null, fsm.previousState)
+        assertEquals(0f, fsm.timeInCurrentState, 1e-5f)
+        assertTrue(log.isEmpty())
+
+        fsm.start(Phase.MENU)
+        assertEquals(listOf("enter:MENU"), log)
+        log.clear()
+
+        // reset(initialState, notifyEnter = false) switches silently
+        fsm.reset(Phase.PLAYING, notifyEnter = false)
+        assertEquals(Phase.PLAYING, fsm.currentState)
+        assertTrue(log.isEmpty())
+
+        // reset(initialState, notifyEnter = true) fires new onEnter without old onExit
+        fsm.reset(Phase.MENU, notifyEnter = true)
+        assertEquals(Phase.MENU, fsm.currentState)
+        assertEquals(listOf("enter:MENU"), log)
+    }
 }

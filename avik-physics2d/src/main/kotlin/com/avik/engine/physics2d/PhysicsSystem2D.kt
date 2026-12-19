@@ -6,6 +6,7 @@ import com.avik.engine.core.ecs.SystemContext
 import com.avik.engine.core.ecs.Transform
 import com.avik.engine.core.ecs.World
 import com.avik.engine.core.math.Vec2
+import kotlin.math.exp
 
 /**
  * Default gravity is Vec2.ZERO so top-down/space games stay neutral.
@@ -112,7 +113,7 @@ class PhysicsSystem2D(
             if (body.bodyType == BodyType.DYNAMIC) {
                 body.velocity += config.gravity * (body.gravityScale * dt)
                 if (body.linearDamping > 0f) {
-                    val dampingFactor = (1f - body.linearDamping * dt).coerceIn(0f, 1f)
+                    val dampingFactor = exp(-body.linearDamping * dt).coerceIn(0f, 1f)
                     body.velocity *= dampingFactor
                 }
                 if (body.maxSpeed.isFinite()) {

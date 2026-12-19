@@ -1,5 +1,7 @@
 package com.avik.engine.core.time
 
+import kotlin.math.ceil
+
 data class StepBatch(
     val steps: Int,
     val fixedDelta: Float,
@@ -56,14 +58,21 @@ class GameClock(
         val clampedRaw = safeRaw.coerceAtMost(maxFrameDelta)
         accumulator += clampedRaw * safeScale
 
+        val effectiveMaxSteps = if (safeScale > 1.0) {
+            maxOf(maxStepsPerFrame, ceil((maxFrameDelta * safeScale) / fixedStep).toInt())
+                .coerceAtMost(MAX_SCALED_STEPS)
+        } else {
+            maxStepsPerFrame
+        }
+
         var steps = 0
-        while (accumulator + EPSILON >= fixedStep && steps < maxStepsPerFrame) {
+        while (accumulator + EPSILON >= fixedStep && steps < effectiveMaxSteps) {
             accumulator = (accumulator - fixedStep).coerceAtLeast(0.0)
             steps++
         }
 
         // Drop excess backlog after hitting step cap to avoid spiral of death.
-        if (steps == maxStepsPerFrame && accumulator + EPSILON >= fixedStep) {
+        if (steps == effectiveMaxSteps && accumulator + EPSILON >= fixedStep) {
             accumulator = 0.0
         }
 
@@ -87,5 +96,6 @@ class GameClock(
 
     companion object {
         private const val EPSILON = 1e-9
+        private const val MAX_SCALED_STEPS = 32
     }
 }

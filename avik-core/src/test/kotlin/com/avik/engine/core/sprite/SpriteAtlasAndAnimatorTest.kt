@@ -150,4 +150,19 @@ class SpriteAtlasAndAnimatorTest {
         val built = snapshot.commands.single() as RenderCommand.Sprite
         assertEquals(0.5f, built.u1, tol)
     }
+
+    @Test
+    fun spriteAnimationSingleResolvesExactRegionAcrossUpdates() {
+        val region = TextureRegion("atlas", 0.25f, 0.25f, 0.5f, 0.5f)
+        val singleAnim = SpriteAnimation.single(region, name = "bullet")
+        val animator = SpriteAnimator(singleAnim)
+
+        assertEquals(region, animator.currentRegion())
+        animator.update(0.1f)
+        animator.update(2.5f)
+        assertTrue(animator.isPlaying)
+        assertFalse(animator.isFinished)
+        assertEquals(0, animator.currentFrameIndex)
+        assertEquals(region, animator.currentRegion())
+    }
 }

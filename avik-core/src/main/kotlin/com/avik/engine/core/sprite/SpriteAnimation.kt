@@ -38,6 +38,16 @@ data class SpriteAnimation(
             }
         }
     }
+
+    companion object {
+        fun single(region: TextureRegion, name: String = "static"): SpriteAnimation =
+            SpriteAnimation(
+                name = name,
+                frames = listOf(region),
+                frameDurationSeconds = 1f,
+                loop = true
+            )
+    }
 }
 
 /**

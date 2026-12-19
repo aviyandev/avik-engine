@@ -86,6 +86,7 @@ data class Rigidbody2D(
     }
 
     fun applyImpulse(impulse: Vec2) {
+        if (!impulse.x.isFinite() || !impulse.y.isFinite()) return
         if (bodyType == BodyType.DYNAMIC) {
             velocity += impulse / mass
         }

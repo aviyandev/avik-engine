@@ -2,10 +2,14 @@ package com.avik.engine.render.gles
 
 import android.graphics.Bitmap
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,19 +40,31 @@ fun AvikGlesCanvas(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val bgArgb = backgroundColor.toArgb()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val currentOnStatsUpdate by rememberUpdatedState(onStatsUpdate)
+    val hasStatsCallback = onStatsUpdate != null
+    val statsDispatcher: ((GlesFrameStats) -> Unit)? = remember(hasStatsCallback, mainHandler) {
+        if (!hasStatsCallback) {
+            null
+        } else {
+            { stats ->
+                mainHandler.post { currentOnStatsUpdate?.invoke(stats) }
+            }
+        }
+    }
 
     val renderer = remember {
         AvikGlesRenderer(
             backgroundColorArgb = bgArgb,
             spriteProvider = spriteProvider,
             drawMissingSpritePlaceholder = drawMissingSpritePlaceholder,
-            onStatsUpdate = onStatsUpdate
+            onStatsUpdate = statsDispatcher
         )
     }
     renderer.setBackgroundColor(bgArgb)
     renderer.spriteProvider = spriteProvider
     renderer.drawMissingSpritePlaceholder = drawMissingSpritePlaceholder
-    renderer.onStatsUpdate = onStatsUpdate
+    renderer.onStatsUpdate = statsDispatcher
     if (snapshot != null) {
         renderer.submit(snapshot)
     }
@@ -68,6 +84,15 @@ fun AvikGlesCanvas(
                 frameTime.lastNanos = nowNanos
                 loop.stepFrame(rawDelta)
             }
+        }
+    }
+
+    DisposableEffect(hasStatsCallback, mainHandler) {
+        if (!hasStatsCallback) {
+            mainHandler.removeCallbacksAndMessages(null)
+        }
+        onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
         }
     }
 

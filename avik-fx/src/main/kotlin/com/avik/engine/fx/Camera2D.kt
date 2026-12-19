@@ -27,6 +27,7 @@ class Camera2D(
         set(value) {
             require(value.isFinite() && value > 0f) { "zoom must be finite and > 0, got $value" }
             field = value
+            position = clampToBounds(position)
         }
 
     var rotationDegrees: Float = 0f

@@ -70,4 +70,13 @@ class GameClockAndLoopTest {
         assertEquals(10_000L, loop.totalTicks)
         assertEquals(100.0, loop.simTimeSeconds, 1e-3)
     }
+
+    @Test
+    fun gameClockSupportsHighTimeScaleWithoutDroppingTime() {
+        val clock = GameClock(fixedStepSeconds = 0.01f, maxFrameDeltaSeconds = 0.05f, maxStepsPerFrame = 5)
+        val batch = clock.advance(rawDeltaSeconds = 0.03f, timeScale = 4f)
+        // 0.03 * 4 = 0.12s -> 12 fixed steps at 0.01s
+        assertEquals(12, batch.steps)
+        assertEquals(12L, clock.totalFixedSteps)
+    }
 }

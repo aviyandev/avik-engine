@@ -12,15 +12,18 @@ data class Vec2(
 ) {
     operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
     operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
-    operator fun times(scalar: Float): Vec2 = Vec2(x * scalar, y * scalar)
+    operator fun times(scalar: Float): Vec2 = Vec2(
+        x = cleanZero(x * scalar),
+        y = cleanZero(y * scalar)
+    )
     operator fun unaryMinus(): Vec2 = Vec2(
-        x = if (x == 0f) 0f else -x,
-        y = if (y == 0f) 0f else -y
+        x = cleanZero(-x),
+        y = cleanZero(-y)
     )
 
     operator fun div(scalar: Float): Vec2 {
         require(scalar != 0f) { "Cannot divide Vec2 by zero" }
-        return Vec2(x / scalar, y / scalar)
+        return Vec2(cleanZero(x / scalar), cleanZero(y / scalar))
     }
 
     fun lengthSquared(): Float = x * x + y * y
@@ -52,6 +55,8 @@ data class Vec2(
 
     companion object {
         private const val EPSILON_SQ = 1e-12f
+
+        private fun cleanZero(v: Float): Float = if (v == 0f) 0f else v
 
         val ZERO = Vec2(0f, 0f)
         val ONE = Vec2(1f, 1f)

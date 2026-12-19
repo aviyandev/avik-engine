@@ -48,5 +48,28 @@ class MathAndShapesTest {
 
         assertFalse(unit.overlaps(Circle(15f, 5f, 5f)))
         assertTrue(unit.overlaps(Circle(14f, 5f, 5f)))
+
+        // Negative zero normalization on Vec2 / Vec3
+        assertEquals(Vec2.ZERO, Vec2.ZERO * -1f)
+        assertEquals(Vec2.ZERO, Vec2.ZERO / -2f)
+        assertEquals(Vec3.ZERO, Vec3.ZERO * -1f)
+        assertEquals(Vec3.ZERO, Vec3.ZERO / -2f)
+
+        // Non-finite shapes rejected
+        var rejectedRect = false
+        try {
+            Rect(Float.NaN, 0f, 10f, 10f)
+        } catch (_: IllegalArgumentException) {
+            rejectedRect = true
+        }
+        assertTrue(rejectedRect)
+
+        var rejectedCircle = false
+        try {
+            Circle(0f, 0f, Float.POSITIVE_INFINITY)
+        } catch (_: IllegalArgumentException) {
+            rejectedCircle = true
+        }
+        assertTrue(rejectedCircle)
     }
 }

@@ -11,8 +11,9 @@ data class Rect(
     val height: Float
 ) {
     init {
-        require(width >= 0f) { "Rect width must be >= 0, got $width" }
-        require(height >= 0f) { "Rect height must be >= 0, got $height" }
+        require(x.isFinite() && y.isFinite()) { "Rect origin must be finite, got ($x, $y)" }
+        require(width.isFinite() && width >= 0f) { "Rect width must be finite and >= 0, got $width" }
+        require(height.isFinite() && height >= 0f) { "Rect height must be finite and >= 0, got $height" }
     }
 
     val left: Float get() = x
@@ -49,7 +50,8 @@ data class Circle(
     val radius: Float
 ) {
     init {
-        require(radius >= 0f) { "Circle radius must be >= 0, got $radius" }
+        require(x.isFinite() && y.isFinite()) { "Circle center must be finite, got ($x, $y)" }
+        require(radius.isFinite() && radius >= 0f) { "Circle radius must be finite and >= 0, got $radius" }
     }
 
     constructor(center: Vec2, radius: Float) : this(center.x, center.y, radius)
